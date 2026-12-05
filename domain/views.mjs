@@ -13,6 +13,13 @@ import { attestBatch } from './transport/attest.mjs';
 import { position } from './transport/receive.mjs';
 import { viewerQueue } from './transport/reconcile.mjs';
 import { missingPositions } from './transport/retention.mjs';
+import { pairingOf } from './asset/pairings.mjs';
+import { hostOf } from './asset/hosts.mjs';
+import { pairCalibrationOf } from './quality/pair-calibration.mjs';
+import {
+  hostListView, probeListView, probeHistoryView, pairingListView, pairingView, pairingProofView,
+  pairingTraceView, pairReadingsView, pairFrameProofView, pairBatchView, pairBatchProofView,
+} from './pairing/queries.mjs';
 
 function stationView(state, actor, args) {
   object(args, ['site'], ['after', 'limit']);
@@ -94,17 +101,41 @@ function readingProof(state, actor, args) {
 
 function incidentImpact(state, actor, args) {
   object(args, ['kind', 'id'], ['after', 'limit']);
-  const kind = choice(args.kind, ['installation', 'gateway', 'calibration']);
+  const kind = choice(args.kind, ['installation', 'gateway', 'calibration', 'pairing', 'host', 'pair-calibration']);
   const key = id(args.id);
-  const target = kind === 'installation' ? installationOf(state, key) :
-    kind === 'gateway' ? keyOf(state, key) : calibrationOf(state, key);
+  let target;
+  let crossesItem;
+  let frames;
+  if (kind === 'installation') {
+    target = installationOf(state, key);
+    crossesItem = (row) => row.installation === key;
+    frames = Object.values(state.frames).flatMap(Object.values).filter((row) => row.installation === key);
+  } else if (kind === 'gateway') {
+    target = keyOf(state, key);
+    crossesItem = (row) => row.gateway === key;
+    frames = Object.values(state.frames).flatMap(Object.values).filter((row) => row.gateway === key);
+  } else if (kind === 'calibration') {
+    target = calibrationOf(state, key);
+    crossesItem = (row) => row.calibration === key && !row.pairing;
+    frames = Object.values(state.frames).flatMap(Object.values).filter((row) => row.calibration === key);
+  } else if (kind === 'pairing') {
+    target = pairingOf(state, key);
+    crossesItem = (row) => row.pairing === key;
+    frames = Object.values(state.pairFrames).flatMap(Object.values).filter((row) => row.pairing === key);
+  } else if (kind === 'host') {
+    target = hostOf(state, key);
+    crossesItem = (row) => row.host === key;
+    frames = Object.values(state.pairFrames).flatMap(Object.values).filter((row) => row.host === key);
+  } else {
+    target = pairCalibrationOf(state, key);
+    crossesItem = (row) => Boolean(row.pairing) && row.calibration === key;
+    frames = Object.values(state.pairFrames).flatMap(Object.values).filter((row) => row.calibration === key);
+  }
   staff(state, actor, ['auditor', 'inspector', 'registrar'], target.site);
-  const crosses = (row) => row[kind] === key;
-  const bulletins = Object.values(state.bulletins).filter((row) => row.items.some(crosses)).map((row) => ({
+  const bulletins = Object.values(state.bulletins).filter((row) => row.items.some(crossesItem)).map((row) => ({
     id: row.id, status: bulletinStatus(row),
     followups: Object.values(state.receipts).filter((receipt) => receipt.bulletin === row.id && !receipt.closed).length,
   }));
-  const frames = Object.values(state.frames).flatMap(Object.values).filter(crosses);
   return { kind, source: key, observations: frames.length, pending: frames.filter((row) => row.phase === 'pending').length,
     ...page(bulletins, args) };
 }
@@ -125,6 +156,10 @@ const views = new Map([
   ['site', stationView], ['installation', installationView], ['readings', readingView], ['gaps', gapView],
   ['batch-proof', attestBatch], ['compare', reportPair], ['batch', batchView], ['bulletin', bulletinView], ['packet', packetView], ['verify', checkPacket],
   ['frame-proof', readingProof], ['impact', incidentImpact], ['receipts', receiptView], ['verify-receipt', receiptCheck],
+  ['hosts', hostListView], ['probes', probeListView], ['probe-history', probeHistoryView],
+  ['pairings', pairingListView], ['pairing', pairingView], ['pairing-proof', pairingProofView],
+  ['pairing-trace', pairingTraceView], ['pair-readings', pairReadingsView], ['pair-frame-proof', pairFrameProofView],
+  ['pair-batch', pairBatchView], ['pair-batch-proof', pairBatchProofView],
 ]);
 
 export function inspect(state, actor, raw, current) {

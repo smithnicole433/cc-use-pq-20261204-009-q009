@@ -5,6 +5,7 @@ import { keyOf } from '../asset/keys.mjs';
 import { staff } from '../asset/sites.mjs';
 import { calibrationOf } from '../quality/calibration.mjs';
 import { position } from '../transport/receive.mjs';
+import { eligiblePairFrame, pairFrameOf, verifyPairFrame } from '../pairing/evidence.mjs';
 import { bulletinOf, bulletinStatus, packetOf } from './desk.mjs';
 
 export function codeForReceipt(bulletin, consumer) {
@@ -42,6 +43,14 @@ export function checkPacket(state, actor, raw) {
   staff(state, actor, ['auditor', 'receiver'], bulletin.site);
   requireValue(hash(raw.packet.scope) === raw.packet.seal && canonical(raw.packet) === canonical(packetOf(bulletin)), 'bulletin_archive', '简报材料与签发件不符');
   const verified = bulletin.items.map((item) => {
+    if (item.pairing) {
+      const frame = pairFrameOf(state, item.pairing, item.position);
+      requireValue(frame && frame.digest === item.digest && frame.phase === 'accepted' &&
+        frame.observed === item.observed && frame.host === item.host && frame.probe === item.probe &&
+        frame.calibration === item.calibration && frame.corrected === item.corrected,
+      'bulletin_archive', '配对简报引用与原收录内容不一致');
+      return verifyPairFrame(state, frame);
+    }
     const frame = position(state, item.installation, item.position);
     requireValue(frame && frame.digest === item.digest && frame.phase === 'accepted' &&
       frame.observed === item.observed && frame.gateway === item.gateway &&

@@ -15,9 +15,12 @@ export function usableGateway(state, key, site, at) {
 
 export function assertNewKey(state, pub) {
   const { fingerprint } = identity(pub);
-  requireValue(!Object.values(state.gateways).some((row) => row.fingerprint === fingerprint) &&
-    !Object.values(state.instruments).some((row) => row.fingerprint === fingerprint) &&
-    !Object.values(state.proposals).some((row) => row.fingerprint === fingerprint),
+  requireValue(!Object.values(state.gateways ?? {}).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.instruments ?? {}).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.proposals ?? {}).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.hosts ?? {}).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.probes ?? {}).some((row) => row.fingerprint === fingerprint) &&
+    !Object.values(state.probeProposals ?? {}).some((row) => row.fingerprint === fingerprint),
   'key_used', '此公钥已经登记或正在核准');
   return fingerprint;
 }

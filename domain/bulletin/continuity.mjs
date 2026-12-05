@@ -13,18 +13,22 @@ export function reportPair(state, actor, raw) {
   staff(state, actor, ['auditor', 'publisher', 'receiver'], former.site);
   requireValue(former.id !== later.id && sameWindow(former, later),
     'report_pair', '只能核对同一监测点位和区间的不同简报');
-  const key = (item) => item.installation + ':' + item.position;
-  const previous = new Map(former.items.map((item) => [key(item), item]));
-  const next = new Map(later.items.map((item) => [key(item), item]));
+  const evidenceId = (item) => (item.pairing ?? item.installation) + ':' + item.position;
+  const mapKey = (item) => (item.pairing ? 'pair:' : 'inst:') + evidenceId(item);
+  const identity = (item) => ({ id: evidenceId(item), channel: item.channel, digest: item.digest,
+    ref: item.ref ?? 'installation', pairing: item.pairing ?? null,
+    host: item.host ?? null, probe: item.probe ?? null });
+  const previous = new Map(former.items.map((item) => [mapKey(item), item]));
+  const next = new Map(later.items.map((item) => [mapKey(item), item]));
   const retained = [];
   const omitted = [];
   const added = [];
-  for (const [id, item] of previous) {
-    if (next.get(id)?.digest === item.digest) retained.push({ id, channel: item.channel, digest: item.digest });
-    else omitted.push({ id, channel: item.channel, digest: item.digest });
+  for (const [key, item] of previous) {
+    if (next.get(key)?.digest === item.digest) retained.push(identity(item));
+    else omitted.push(identity(item));
   }
-  for (const [id, item] of next) {
-    if (previous.get(id)?.digest !== item.digest) added.push({ id, channel: item.channel, digest: item.digest });
+  for (const [key, item] of next) {
+    if (previous.get(key)?.digest !== item.digest) added.push(identity(item));
   }
   const receipts = Object.values(state.receipts).filter((row) => row.bulletin === former.id);
   const followed = receipts.map((row) => ({

@@ -1,9 +1,11 @@
 import { array, choice, digest, hash, id, integer, lookup, note, object, own, requireValue, time } from '../../lib/shape.mjs';
 import { installationOf } from '../asset/installations.mjs';
 import { keyOf } from '../asset/keys.mjs';
+import { pairingOf } from '../asset/pairings.mjs';
 import { siteOf, staff } from '../asset/sites.mjs';
 import { calibrationOf } from '../quality/calibration.mjs';
 import { position } from '../transport/receive.mjs';
+import { eligiblePairFrame, pairFrameOf } from '../pairing/evidence.mjs';
 
 export function bulletinOf(state, id) {
   return lookup(state.bulletins, id, 'bulletin', '监测简报');
@@ -19,22 +21,48 @@ export function eligibleFrame(state, row) {
 }
 
 function decodeReference(raw) {
-  object(raw, ['installation', 'position']);
-  return { installation: id(raw.installation), position: integer(raw.position, 1, 1000000000) };
+  object(raw, ['position'], ['installation', 'pairing']);
+  const position = integer(raw.position, 1, 1000000000);
+  const hasInstallation = Object.hasOwn(raw, 'installation');
+  const hasPairing = Object.hasOwn(raw, 'pairing');
+  requireValue(hasInstallation !== hasPairing, 'evidence_ref', '观测引用必须指定原安装或实际配对');
+  if (hasInstallation) return { kind: 'installation', id: id(raw.installation), position };
+  return { kind: 'pairing', id: id(raw.pairing), position };
+}
+
+export function evidenceOwner(item) {
+  return item.pairing ?? item.installation;
 }
 
 export function collectEvidence(state, room, start, end, references) {
-  const items = array(references, 1, 80, decodeReference, (row) => row.installation + ':' + row.position);
+  const items = array(references, 1, 80, decodeReference,
+    (row) => row.kind + ':' + row.id + ':' + row.position);
   return items.map((entry) => {
-    const install = installationOf(state, entry.installation);
-    const row = position(state, entry.installation, entry.position);
+    if (entry.kind === 'pairing') {
+      const pairing = pairingOf(state, entry.id);
+      const row = pairFrameOf(state, pairing.id, entry.position);
+      requireValue(row && pairing.site === room.id && start <= row.observed && row.observed < end,
+        'bulletin_scope', '配对观测不属于该点位和时段');
+      requireValue(eligiblePairFrame(state, row) === 'eligible', 'bulletin_evidence', '配对观测缺少当前合格依据');
+      return { ref: 'pairing', pairing: pairing.id, installation: null, position: row.position,
+        observed: row.observed, channel: pairing.channel, digest: row.digest,
+        calibration: row.calibration, corrected: row.corrected,
+        host: pairing.host, probe: pairing.probe, hostFingerprint: pairing.hostFingerprint,
+        probeFingerprint: pairing.probeFingerprint };
+    }
+    const install = installationOf(state, entry.id);
+    const row = position(state, entry.id, entry.position);
     requireValue(row && install.site === room.id && start <= row.observed && row.observed < end,
       'bulletin_scope', '观测不属于该点位和时段');
     requireValue(eligibleFrame(state, row) === 'eligible', 'bulletin_evidence', '观测缺少当前合格依据');
-    return { installation: install.id, position: row.position, observed: row.observed,
-      channel: install.channel, digest: row.digest, calibration: row.calibration,
-      gateway: row.gateway, corrected: row.corrected };
-  }).sort((a, b) => a.installation === b.installation ? a.position - b.position : a.installation < b.installation ? -1 : 1);
+    return { ref: 'installation', installation: install.id, pairing: null, position: row.position,
+      observed: row.observed, channel: install.channel, digest: row.digest,
+      calibration: row.calibration, gateway: row.gateway, corrected: row.corrected };
+  }).sort((a, b) => {
+    const ownerA = evidenceOwner(a);
+    const ownerB = evidenceOwner(b);
+    return ownerA === ownerB ? a.position - b.position : ownerA < ownerB ? -1 : 1;
+  });
 }
 
 function briefCoverage(site, items) {
@@ -75,9 +103,12 @@ export function draftBulletin(state, actor, raw, ctx) {
 
 function usable(state, bulletin) {
   requireValue(!bulletin.invalidated && hash(frozenBody(bulletin)) === bulletin.seal &&
-    bulletin.items.every(({ installation, position: number, digest }) => {
-      const row = position(state, installation, number);
-      return row?.digest === digest && eligibleFrame(state, row) === 'eligible';
+    bulletin.items.every((item) => {
+      const row = item.pairing ? pairFrameOf(state, item.pairing, item.position) :
+        position(state, item.installation, item.position);
+      if (!row || row.digest !== item.digest) return false;
+      return item.pairing ? eligiblePairFrame(state, row) === 'eligible' :
+        eligibleFrame(state, row) === 'eligible';
     }), 'bulletin_evidence', '简报证据现已不符合正式发布条件');
 }
 
